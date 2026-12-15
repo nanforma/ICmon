@@ -286,6 +286,16 @@ void Timeline::draw(cairo_t* cr, int w, int h) {
         cairo_rectangle(cr, x0, by, std::max(x1 - x0, 1.0), bh);
         cairo_fill(cr);
     }
+    // the recording (file) that is playing, or where the cursor rests after Stop: lightened with white at 15 %
+    if (selected_ >= 0) {
+        if (const xm::RecordingFile* f = file_at(files_, day_start_, selected_)) {
+            double a = std::max<double>(f->begin - day_start_, 0), b = std::min<double>(f->end - day_start_, kDaySeconds);
+            double x0 = view_x(a, view_, kLeft, bw), x1 = view_x(b, view_, kLeft, bw);
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.15);
+            cairo_rectangle(cr, x0, by, std::max(x1 - x0, 1.0), bh);
+            cairo_fill(cr);
+        }
+    }
     cairo_restore(cr);
     // border around the whole track, so that a recording that stops before the end of the day is easy to see
     rounded_rect(cr, kLeft + 0.5, by + 0.5, bw - 1, bh - 1, r);

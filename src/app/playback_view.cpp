@@ -143,6 +143,12 @@ PlaybackView::PlaybackView() {
     g_signal_connect(stop_btn_, "clicked", G_CALLBACK(stop_clicked), this);
     g_signal_connect(next_btn_, "clicked", G_CALLBACK(next_clicked), this);
     for (GtkWidget* b : {prev_btn_, play_btn_, stop_btn_, next_btn_}) gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+    snap_btn_ = gtk_button_new_from_icon_name("camera-photo-symbolic");
+    gtk_widget_set_tooltip_text(snap_btn_, _("Save frame"));
+    gtk_widget_set_valign(snap_btn_, GTK_ALIGN_CENTER);
+    gtk_widget_set_sensitive(snap_btn_, FALSE);  // active only while playing or paused
+    g_signal_connect(snap_btn_, "clicked", G_CALLBACK(+[](GtkButton*, gpointer self) { ((PlaybackView*)self)->save_frame(); }), this);
+    gtk_box_append(GTK_BOX(ctl), snap_btn_);
     gtk_box_append(GTK_BOX(ctl), prev_btn_);
     gtk_box_append(GTK_BOX(ctl), play_btn_);
     gtk_box_append(GTK_BOX(ctl), stop_btn_);
@@ -155,6 +161,7 @@ PlaybackView::PlaybackView() {
 
     player_.on_frame = [this](GdkTexture* t) {
         gtk_picture_set_paintable(GTK_PICTURE(video_), GDK_PAINTABLE(t));
+        set_last_frame(t);
         g_object_unref(t);
     };
     player_.on_message = [this](const std::string& s) { status(s); };
@@ -164,11 +171,14 @@ PlaybackView::PlaybackView() {
     timeline_.on_hover = [this](int s) { hover(s); };
     timeline_.on_click = [this](int s) { clicked(s); };
     timeline_.set_day(selected_day_start());
+    gtk_widget_set_opacity(timeline_.zoom_widget(), 0.0);  // shown by set_tab_visible(true)
+    gtk_widget_set_can_target(timeline_.zoom_widget(), FALSE);
 }
 
 PlaybackView::~PlaybackView() {
     if (position_timer_) g_source_remove(position_timer_);
     if (speed_timer_) g_source_remove(speed_timer_);
+    if (last_frame_) { g_object_unref(last_frame_); last_frame_ = nullptr; }
     alive_->ok = false;
     cancel_->cancel();
     marks_cancel_->cancel();
@@ -198,11 +208,14 @@ void PlaybackView::set_target(const PlaybackTarget& t) {
     cur_sec_ = -1;
     gtk_label_set_text(GTK_LABEL(info_), "");
     gtk_picture_set_paintable(GTK_PICTURE(video_), nullptr);
+    set_last_frame(nullptr);
     try_list();
 }
 
 void PlaybackView::set_tab_visible(bool visible) {
     visible_ = visible;
+    gtk_widget_set_opacity(timeline_.zoom_widget(), visible ? 1.0 : 0.0);  // opacity, not visibility: the row keeps its height
+    gtk_widget_set_can_target(timeline_.zoom_widget(), visible);
     if (!visible) {
         player_.stop();  // sound must not keep playing from a hidden tab
         show_idle_controls();
@@ -397,6 +410,53 @@ void PlaybackView::on_result(Result& r) {
     status(std::string(_("Error: ")) + r.error);
 }
 
+void PlaybackView::set_last_frame(GdkTexture* t) {
+    if (t) g_object_ref(t);
+    if (last_frame_) g_object_unref(last_frame_);
+    last_frame_ = t;
+}
+
+// Saves the picture that is on screen as PNG under <media folder>/picture (same naming as the live view).
+void PlaybackView::save_frame() {
+    if (!last_frame_) { status(_("No frame to save.")); return; }
+    if (media_dir_.empty()) { status(_("No folder for saved media is set.")); return; }
+    std::string dir = media_dir_ + "/picture";
+    if (g_mkdir_with_parents(dir.c_str(), 0755) != 0) { status(std::string(_("Cannot create the folder ")) + dir); return; }
+    std::string cam = target_.name;
+    for (char& ch : cam)
+        if (ch == '/' || ch == '\\' || ch == ':' || (unsigned char)ch < 0x20) ch = '_';
+    if (cam.empty()) cam = "camera";
+    // the name carries the time of the VIDEO (camera clock), not the time of the click
+    xm::CamTime vt = 0;
+    std::string stamp;
+    if (player_.active() && player_.position(vt)) {
+    } else if (cur_sec_ >= 0) {
+        vt = selected_day_start() + cur_sec_;
+    } else {
+        vt = -1;
+    }
+    if (vt >= 0) {
+        std::string c = xm::format_cam_time(vt);  // "YYYY-MM-DD HH:MM:SS"
+        stamp = c.substr(8, 2) + "." + c.substr(5, 2) + "." + c.substr(0, 4) + "_" + c.substr(11, 2) + "." + c.substr(14, 2) + "." + c.substr(17, 2);
+    } else {
+        GDateTime* now = g_date_time_new_now_local();
+        gchar* st = g_date_time_format(now, "%d.%m.%Y_%H.%M.%S");
+        g_date_time_unref(now);
+        stamp = st;
+        g_free(st);
+    }
+    std::string path = dir + "/" + cam + "_" + stamp + ".png";
+    if (player_.active()) {  // full resolution from the decoder
+        player_.snapshot(path, [this, path](bool ok, const std::string& text) {
+            status(ok ? std::string(_("Frame saved: ")) + path : std::string(_("Could not save the frame: ")) + text);
+        });
+        return;
+    }
+    // playback stopped: only the picture left on screen (shown size) can be saved
+    if (gdk_texture_save_to_png(last_frame_, path.c_str())) status(std::string(_("Frame saved: ")) + path);
+    else status(std::string(_("Could not save the frame: ")) + path);
+}
+
 void PlaybackView::hover(int) {
     // The time under the pointer is shown by the timeline's own popup; the line under it keeps the playing position.
 }
@@ -439,7 +499,7 @@ void PlaybackView::start_playback(int sec) {
     p.start = timeline_.day_start() + sec;
     p.end = std::min<xm::CamTime>(p.start + 1800, timeline_.day_start() + kDaySeconds);  // up to 30 minutes ahead
     paused_ = false;
-    cur_sec_ = sec;
+    cur_sec_ = play_start_sec_ = sec;
     timeline_.set_selected(sec);
     show_current_file(sec);
     if (shown_row_ >= 0) scroll_to_row(shown_row_);  // a click on the timeline brings the clip into view
@@ -463,6 +523,7 @@ void PlaybackView::show_idle_controls() {
 
 void PlaybackView::update_play_icon() {
     bool playing = player_.active() && !paused_;
+    if (snap_btn_) gtk_widget_set_sensitive(snap_btn_, player_.active());
     gtk_button_set_icon_name(GTK_BUTTON(play_btn_), playing ? "media-playback-pause-symbolic" : "media-playback-start-symbolic");
 }
 
@@ -523,6 +584,16 @@ void PlaybackView::stop_clicked(GtkButton*, gpointer self) {
     PlaybackView* w = (PlaybackView*)self;
     w->player_.stop();
     w->show_idle_controls();
+    {  // the cursor goes back to the beginning of the recording (5-minute file) that was playing
+        int pos = w->cur_sec_ >= 0 ? w->cur_sec_ : w->play_start_sec_;
+        const xm::RecordingFile* f = pos >= 0 ? file_at(w->timeline_.files(), w->timeline_.day_start(), pos) : nullptr;
+        if (f) {
+            w->cur_sec_ = (int)std::max<long long>(f->begin - w->timeline_.day_start(), 0);
+            w->timeline_.set_selected(w->cur_sec_);
+            w->show_current_file(w->cur_sec_);
+            gtk_label_set_text(GTK_LABEL(w->info_), w->info_text(w->cur_sec_).c_str());
+        }
+    }
     w->status(_("Stopped."));
 }
 

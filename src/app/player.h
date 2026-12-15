@@ -44,6 +44,8 @@ public:
     void set_audio(bool on, double volume);
     // Camera time of the picture being played (needs a first I-frame to have arrived).
     bool position(xm::CamTime& t) const;
+    // Saves the newest decoded picture at FULL resolution (not the scaled one on screen) as PNG; encoding runs in a thread.
+    void snapshot(const std::string& path, std::function<void(bool, const std::string&)> done);
 
     std::function<void(GdkTexture* /*owned by the callee*/)> on_frame;
     std::function<void(const std::string&)> on_message;  // errors and notes

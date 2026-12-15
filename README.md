@@ -120,6 +120,17 @@ Settings (the gear in the left bar): the folder for pictures and video (`picture
 
 The "About" tab shows the version and the GTK and GStreamer versions in use.
 
+Keyboard shortcuts:
+
+| Keys | Action |
+|---|---|
+| Ctrl+1 / Ctrl+2 | Live view / archive |
+| Ctrl+↑ / Ctrl+↓ | Move the selected camera up / down in the list |
+| F5 | Reconnect the selected camera |
+| Ctrl+R | Store the selected saved position again |
+| Ctrl+Q | Quit |
+| Tab / Shift+Tab | Move between controls |
+
 ## Files
 
 - Settings and the list of cameras: `~/.config/ICmon/`

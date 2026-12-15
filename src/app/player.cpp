@@ -4,10 +4,14 @@
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
+#include <gst/video/video.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
 #include "av_timeline.h"
@@ -28,6 +32,14 @@ struct Player::Session {
     guint bus_watch = 0;
     std::thread worker;
     bool paused = false;
+    // "save frame": full-resolution decoded pictures are copied (not held) from a pad probe in front of the converter
+    std::mutex snap_mx;
+    std::condition_variable snap_cv;
+    GstSample* snap_latest = nullptr;  // newest copy (made at most twice a second, or at once when snap_wanted)
+    bool snap_fresh = false;
+    std::atomic<bool> snap_wanted{false};
+    std::atomic<gint64> snap_last_us{0};
+    ~Session() { if (snap_latest) gst_sample_unref(snap_latest); }
 };
 
 Player::Player() { static bool once = [] { gst_init(nullptr, nullptr); return true; }(); (void)once; }
@@ -67,6 +79,13 @@ void Player::stop() {
 
 namespace {
 
+struct SnapJob {
+    std::shared_ptr<Player::Session> s;
+    std::function<void(bool, const std::string&)> done;
+    bool ok;
+    std::string text;
+};
+
 struct FrameJob {
     std::shared_ptr<Player::Session> s;
     GBytes* bytes;
@@ -90,6 +109,58 @@ static gboolean deliver_frame(gpointer p) {
     }
     g_bytes_unref(j->bytes);
     return G_SOURCE_REMOVE;
+}
+
+static gboolean deliver_snap(gpointer p) {
+    std::unique_ptr<SnapJob> j((SnapJob*)p);
+    if (j->s->live && j->done) j->done(j->ok, j->text);
+    return G_SOURCE_REMOVE;
+}
+
+void Player::snapshot(const std::string& path, std::function<void(bool, const std::string&)> done) {
+    if (!s_ || !s_->pipe) { if (done) done(false, "No picture yet."); return; }
+    GstSample* sample = nullptr;
+    {
+        std::unique_lock<std::mutex> lk(s_->snap_mx);
+        if (!s_->paused) {  // playing: take the very next picture (a few ms); paused: the newest copy is the one shown
+            s_->snap_fresh = false;
+            s_->snap_wanted = true;
+            s_->snap_cv.wait_for(lk, std::chrono::milliseconds(200), [&] { return s_->snap_fresh; });
+            s_->snap_wanted = false;
+        }
+        if (s_->snap_latest) sample = gst_sample_ref(s_->snap_latest);
+    }
+    if (!sample) { if (done) done(false, "No picture yet."); return; }
+    std::shared_ptr<Session> s = s_;
+    std::thread([s, sample, path, done]() {
+        bool ok = false;
+        std::string text;
+        GstCaps* png = gst_caps_from_string("image/png");
+        GError* err = nullptr;
+        GstSample* out = gst_video_convert_sample(sample, png, 10 * GST_SECOND, &err);
+        gst_caps_unref(png);
+        if (!out) {
+            text = std::string("Could not encode the frame: ") + (err ? err->message : "?");
+        } else {
+            GstBuffer* buf = gst_sample_get_buffer(out);
+            GstMapInfo m;
+            if (buf && gst_buffer_map(buf, &m, GST_MAP_READ)) {
+                FILE* f = fopen(path.c_str(), "wb");
+                if (f) {
+                    ok = fwrite(m.data, 1, m.size, f) == m.size;
+                    ok = (fclose(f) == 0) && ok;
+                }
+                if (!ok) text = "Could not write the file.";
+                gst_buffer_unmap(buf, &m);
+            } else {
+                text = "The encoded frame is empty.";
+            }
+            gst_sample_unref(out);
+        }
+        g_clear_error(&err);
+        gst_sample_unref(sample);
+        g_idle_add(deliver_snap, new SnapJob{s, done, ok, text});
+    }).detach();
 }
 
 static gboolean deliver_text(gpointer p) {
@@ -185,7 +256,7 @@ void Player::start(const PlayParams& p) {
     s->pipe = gst_parse_launch(
         "appsrc name=vsrc is-live=false format=time block=true max-bytes=8000000 "
         // Pictures taller than 1296 px are scaled down to it: full 2304x2592 RGBA frames (24 MB each) made the window stutter.
-        "caps=video/x-h265,stream-format=byte-stream,alignment=au ! h265parse ! decodebin ! videoconvert ! "
+        "caps=video/x-h265,stream-format=byte-stream,alignment=au ! h265parse ! decodebin ! videoconvert name=conv ! "
         "videoscale ! video/x-raw,format=RGBA,height=[1,1296],pixel-aspect-ratio=1/1 ! appsink name=vsink sync=true max-buffers=2 drop=true "
         "appsrc name=asrc is-live=false format=time block=true max-bytes=1000000 "
         "caps=audio/x-alaw,rate=8000,channels=1 ! alawdec ! audioconvert ! audioresample ! volume name=vol mute=true ! autoaudiosink name=asink",
@@ -213,6 +284,34 @@ void Player::start(const PlayParams& p) {
     cbs.new_sample = on_new_sample;
     gst_app_sink_set_callbacks(GST_APP_SINK(vsink), &cbs, sp_sink, [](gpointer d) { delete (std::shared_ptr<Session>*)d; });
     gst_object_unref(vsink);
+    if (GstElement* conv = gst_bin_get_by_name(GST_BIN(s->pipe), "conv")) {
+        if (GstPad* pad = gst_element_get_static_pad(conv, "sink")) {
+            auto* sp_probe = new std::shared_ptr<Session>(s);
+            gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, [](GstPad* pd, GstPadProbeInfo* info, gpointer d) -> GstPadProbeReturn {
+                Session& ss = **(std::shared_ptr<Session>*)d;
+                GstBuffer* b = GST_PAD_PROBE_INFO_BUFFER(info);
+                gint64 now = g_get_monotonic_time();
+                bool wanted = ss.snap_wanted.load();
+                if (!b || (!wanted && now - ss.snap_last_us.load() < 500000)) return GST_PAD_PROBE_OK;
+                GstCaps* caps = gst_pad_get_current_caps(pd);
+                GstBuffer* c = caps ? gst_buffer_copy_deep(b) : nullptr;  // fails for non-system memory: then no snapshot, never a guess
+                if (c) {
+                    GstSample* smp = gst_sample_new(c, caps, nullptr, nullptr);
+                    gst_buffer_unref(c);
+                    std::lock_guard<std::mutex> lk(ss.snap_mx);
+                    if (ss.snap_latest) gst_sample_unref(ss.snap_latest);
+                    ss.snap_latest = smp;
+                    ss.snap_last_us = now;
+                    ss.snap_fresh = true;
+                    ss.snap_cv.notify_all();
+                }
+                if (caps) gst_caps_unref(caps);
+                return GST_PAD_PROBE_OK;
+            }, sp_probe, [](gpointer d) { delete (std::shared_ptr<Session>*)d; });
+            gst_object_unref(pad);
+        }
+        gst_object_unref(conv);
+    }
 
     // A small buffer in the sound device: a change of volume is heard after the buffer, not after a second.
     if (GstElement* asink = gst_bin_get_by_name(GST_BIN(s->pipe), "asink")) {

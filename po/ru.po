@@ -150,10 +150,10 @@ msgid "Down"
 msgstr "Вниз"
 
 msgid "Zoom in"
-msgstr "Приблизить"
+msgstr "Увеличить"
 
 msgid "Zoom out"
-msgstr "Отдалить"
+msgstr "Уменьшить"
 
 msgid "Saved positions"
 msgstr "Сохранённые позиции"
@@ -538,3 +538,9 @@ msgstr "Аппаратное декодирование видео"
 
 msgid "Off: the processor decodes the video (the video card stays cooler). Takes effect after the program is restarted."
 msgstr "Выкл.: видео декодирует процессор (видеокарта холоднее). Действует после перезапуска программы."
+
+msgid "Save frame"
+msgstr "Сохранить кадр"
+
+msgid "No frame to save."
+msgstr "Нет кадра для сохранения."

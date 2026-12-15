@@ -471,7 +471,11 @@ MainWindow::MainWindow(GtkApplication* app) {
     status_ = gtk_label_new("");
     gtk_widget_set_halign(status_, GTK_ALIGN_START);
     gtk_label_set_ellipsize(GTK_LABEL(status_), PANGO_ELLIPSIZE_END);
-    gtk_box_append(GTK_BOX(main), status_);
+    gtk_widget_set_hexpand(status_, TRUE);
+    GtkWidget* status_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);  // text at the left, timeline zoom buttons at the right
+    gtk_box_append(GTK_BOX(status_row), status_);
+    gtk_box_append(GTK_BOX(status_row), playback_.zoom_widget());
+    gtk_box_append(GTK_BOX(main), status_row);
     gtk_box_append(GTK_BOX(outer), main);
 
     // --- callbacks

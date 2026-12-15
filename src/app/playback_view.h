@@ -121,9 +121,17 @@ private:
     guint speed_timer_ = 0;
     bool speed_snapping_ = false;
     void apply_speed(int mark);
+    int play_start_sec_ = -1;  // where the running/last playback began; Stop returns the cursor there
     int cur_sec_ = -1;     // second of the day shown/selected, -1 = none
     int shown_row_ = -1;   // row of the file list that is highlighted
     Timeline timeline_;
+public:
+    GtkWidget* zoom_widget() const { return timeline_.zoom_widget(); }  // placed in the window's status row
+private:
+    GtkWidget* snap_btn_ = nullptr;
+    GdkTexture* last_frame_ = nullptr;  // the picture on screen, kept for "save frame"
+    void set_last_frame(GdkTexture* t);  // takes a new reference (or clears)
+    void save_frame();
     Player player_;
     guint position_timer_ = 0;
     bool paused_ = false;

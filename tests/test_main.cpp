@@ -343,6 +343,32 @@ static void test_timeline_geometry() {
     CHECK(icmon::clock_text(0) == "00:00:00" && icmon::clock_text(3661) == "01:01:01" && icmon::clock_text(86400) == "00:00:00");
     CHECK(icmon::file_at(files, day, 350) && icmon::file_at(files, day, 350)->name == "f300");
     CHECK(!icmon::file_at(files, day, 700));
+    // zoom
+    icmon::View full;
+    icmon::View z = icmon::zoom_view_centred(full, 0.5, 43200);
+    CHECK(z.len == 43200 && z.start == 21600);
+    z = icmon::zoom_view_centred(z, 0.5, 100);  // near the start: clamped, not shifted out of the day
+    CHECK(z.len == 21600 && z.start == 0);
+    z = icmon::zoom_view_centred(full, 0.5, 86000);
+    CHECK(z.start + z.len == 86400);
+    z = full;
+    for (int i = 0; i < 30; i++) z = icmon::zoom_view_centred(z, 0.5, 50000);
+    CHECK(z.len == icmon::kMinViewSeconds && z.start >= 0 && z.start + z.len <= 86400);
+    for (int i = 0; i < 30; i++) z = icmon::zoom_view_centred(z, 2, 50000);
+    CHECK(z.len == 86400 && z.start == 0);
+    icmon::View p = icmon::zoom_view(icmon::View{1000, 4000}, 0.5, 2000, 0.25);  // the anchor keeps its place on the bar
+    CHECK(p.len == 2000 && p.start == 1500);
+    icmon::View w{3600, 7200};
+    CHECK(icmon::view_second(100, w, 0, 1000) == 3600 + 720);
+    CHECK(icmon::view_x(3600 + 3600, w, 0, 1000) == 500.0);
+    CHECK(icmon::view_second(-5, w, 0, 1000) == 3564 && icmon::view_second(5000, icmon::View{80000, 6400}, 0, 1000) == 86400);
+    CHECK(icmon::next_zoom_level(86400, -1) == 43200 && icmon::next_zoom_level(43200, -1) == 21600);
+    CHECK(icmon::next_zoom_level(3600, -1) == 1800 && icmon::next_zoom_level(1800, -1) == 1800);
+    CHECK(icmon::next_zoom_level(1800, 1) == 3600 && icmon::next_zoom_level(43200, 1) == 86400 && icmon::next_zoom_level(86400, 1) == 86400);
+    CHECK(icmon::next_zoom_level(5000, 1) == 10800 && icmon::next_zoom_level(5000, -1) == 3600);
+    CHECK(icmon::ruler_step(86400, 700).label == 7200);
+    CHECK(icmon::ruler_step(1800, 700).label == 300 && icmon::ruler_step(3600, 700).label == 300);
+    CHECK(icmon::ruler_label(7200, 7200) == "02" && icmon::ruler_label(86400, 7200) == "24" && icmon::ruler_label(3660, 60) == "01:01");
 }
 
 static void test_cancel() {

@@ -101,7 +101,9 @@ Archive (playback)
 - Stop returns the marker to the start of the recording that was playing.
 - Speed slider from −4× to 4×. Double-click the slider to return to 1×.
 - Sound button and volume slider. Sound is off by default.
-- Timeline:
+
+Timeline
+
 - Click or drag the red marker to set the position.
 - Mouse wheel pans while zoomed.
 - Ctrl+wheel zooms around the pointer.

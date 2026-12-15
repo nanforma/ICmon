@@ -86,35 +86,35 @@ Controls
 
 Live view
 
--Grid buttons in the top bar switch between 1×1, 1×2, 2×2 and 4×4.
--Hover a tile for its buttons: night light, snapshot, sound and volume.
--Drag one active tile onto another to swap them.
--Double-click a camera (in the list or on its tile) to show it alone. Double-click again to return to the grid.
--PTZ: direction and zoom buttons, with an adjustable speed. Saved positions are chosen from the list.
+- Grid buttons in the top bar switch between 1×1, 1×2, 2×2 and 4×4.
+- Hover a tile for its buttons: night light, snapshot, sound and volume.
+- Drag one active tile onto another to swap them.
+- Double-click a camera (in the list or on its tile) to show it alone. Double-click again to return to the grid.
+- PTZ: direction and zoom buttons, with an adjustable speed. Saved positions are chosen from the list.
 
 Archive (playback)
 
--Pick a day in the calendar. Days with recordings are marked.
--Pick a recording in the list, or click or drag on the timeline to set the position.
--Transport buttons: snapshot, previous recording, play/pause, stop, next recording.
--Snapshot saves the full-resolution frame as PNG to the picture folder. It is active only while playing or paused.
--Stop returns the marker to the start of the recording that was playing.
--Speed slider from −4× to 4×. Double-click the slider to return to 1×.
--Sound button and volume slider. Sound is off by default.
--Timeline:
--Click or drag the red marker to set the position.
--Mouse wheel pans while zoomed.
--Ctrl+wheel zooms around the pointer.
--The + and − buttons next to the status line step through 24 h, 12 h, 6 h, 3 h, 1 h and 30 min, centred on the selected position.
--A scrollbar appears while zoomed.
--Download a recording from the list.
+- Pick a day in the calendar. Days with recordings are marked.
+- Pick a recording in the list, or click or drag on the timeline to set the position.
+- Transport buttons: snapshot, previous recording, play/pause, stop, next recording.
+- Snapshot saves the full-resolution frame as PNG to the picture folder. It is active only while playing or paused.
+- Stop returns the marker to the start of the recording that was playing.
+- Speed slider from −4× to 4×. Double-click the slider to return to 1×.
+- Sound button and volume slider. Sound is off by default.
+- Timeline:
+- Click or drag the red marker to set the position.
+- Mouse wheel pans while zoomed.
+- Ctrl+wheel zooms around the pointer.
+- The + and − buttons next to the status line step through 24 h, 12 h, 6 h, 3 h, 1 h and 30 min, centred on the selected position.
+- A scrollbar appears while zoomed.
+- Download a recording from the list.
 
 Camera list and dialog
 
-+ adds a camera (Search, or enter the address, port 34567, user and password by hand).
-− removes the selected camera.
-Gear icon on a row opens camera settings.
-Ctrl+↑ / Ctrl+↓ move the selected camera in the list.
+- + adds a camera (Search, or enter the address, port 34567, user and password by hand).
+- − removes the selected camera.
+- Gear icon on a row opens camera settings.
+- Ctrl+↑ / Ctrl+↓ move the selected camera in the list.
 
 Settings (the gear in the left bar): the folder for pictures and video (`picture` and `video` subfolders), language, start maximized, hardware video decoding (off by default; applies after a restart; `ICMON_HWDEC=1` or `0` in the environment overrides it).
 

@@ -113,8 +113,8 @@ Timeline
 
 Camera list and dialog
 
-- + adds a camera (Search, or enter the address, port 34567, user and password by hand).
-- − removes the selected camera.
+- [+] adds a camera (Search, or enter the address, port 34567, user and password by hand).
+- [−] removes the selected camera.
 - Gear icon on a row opens camera settings.
 - Ctrl+↑ / Ctrl+↓ move the selected camera in the list.
 

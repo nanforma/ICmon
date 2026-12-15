@@ -148,7 +148,6 @@ src/ptz/     ONVIF client and the saved-positions manager
 tests/       unit tests with a test-only fake camera
 tools/       translation catalogs (python3 tools/make_catalogs.py) and command-line helpers
 packaging/   .deb build script
-docs/        DEVLOG.md: the development log
 ```
 
 ## Translations

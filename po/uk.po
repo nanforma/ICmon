@@ -544,3 +544,6 @@ msgstr "Зберегти кадр"
 
 msgid "No frame to save."
 msgstr "Немає кадру для збереження."
+
+msgid "Always use the sub stream (lower resolution, lighter for the processor)"
+msgstr "Завжди використовувати суб-потік (менша роздільність, легше для процесора)"

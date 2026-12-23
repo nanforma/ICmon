@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #include "camctl.h"
 
@@ -275,7 +276,112 @@ gboolean MainWindow::key_pressed(GtkEventControllerKey*, guint keyval, guint, Gd
 
 void MainWindow::decoration_changed(GObject*, GParamSpec*, gpointer self) { ((MainWindow*)self)->apply_decoration_layout(); }
 
+// ---- XFCE / no-compositor fixes -------------------------------------------------------------------------------
+// Without a compositor GTK4 draws no invisible shadow border around a window with its own title bar, so the window
+// manager has no edge to grab for resizing; and the title bar's double click may not reach the window manager.
+// Both are handled here by the program itself (resizing with gdk_toplevel_begin_resize, maximize with a gesture).
+namespace {
+
+bool needs_own_window_edges() {
+    const char* d = g_getenv("XDG_CURRENT_DESKTOP");
+    if (d && g_strstr_len(d, -1, "XFCE")) return true;
+    GdkDisplay* disp = gdk_display_get_default();
+    return disp && !gdk_display_is_composited(disp);
+}
+
+void edge_pressed(GtkGestureClick* g, int, double x, double y, gpointer data) {
+    GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+    GtkNative* native = gtk_widget_get_native(w);
+    GdkSurface* surface = native ? gtk_native_get_surface(native) : nullptr;
+    if (!surface || !GDK_IS_TOPLEVEL(surface)) return;
+    double wx = x, wy = y;
+#if GTK_CHECK_VERSION(4, 12, 0)
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (gtk_widget_compute_point(w, GTK_WIDGET(native), &in, &out)) { wx = out.x; wy = out.y; }
+#else
+    gtk_widget_translate_coordinates(w, GTK_WIDGET(native), x, y, &wx, &wy);
+#endif
+    gdk_toplevel_begin_resize(GDK_TOPLEVEL(surface), (GdkSurfaceEdge)GPOINTER_TO_INT(data),
+                              gtk_event_controller_get_current_event_device(GTK_EVENT_CONTROLLER(g)), GDK_BUTTON_PRIMARY, wx, wy,
+                              gtk_event_controller_get_current_event_time(GTK_EVENT_CONTROLLER(g)));
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+}
+
+// Wraps `child` in an overlay with thin resize handles along the edges and corners of the window.
+GtkWidget* with_resize_edges(GtkWindow* win, GtkWidget* child) {
+    GtkWidget* ov = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(ov), child);
+    struct E { GdkSurfaceEdge edge; GtkAlign h, v; int w, hgt; const char* cursor; };
+    const int t = 5, c = 12;
+    const E es[] = {
+        {GDK_SURFACE_EDGE_NORTH, GTK_ALIGN_FILL, GTK_ALIGN_START, -1, t, "n-resize"},
+        {GDK_SURFACE_EDGE_SOUTH, GTK_ALIGN_FILL, GTK_ALIGN_END, -1, t, "s-resize"},
+        {GDK_SURFACE_EDGE_WEST, GTK_ALIGN_START, GTK_ALIGN_FILL, t, -1, "w-resize"},
+        {GDK_SURFACE_EDGE_EAST, GTK_ALIGN_END, GTK_ALIGN_FILL, t, -1, "e-resize"},
+        {GDK_SURFACE_EDGE_NORTH_WEST, GTK_ALIGN_START, GTK_ALIGN_START, c, c, "nw-resize"},
+        {GDK_SURFACE_EDGE_NORTH_EAST, GTK_ALIGN_END, GTK_ALIGN_START, c, c, "ne-resize"},
+        {GDK_SURFACE_EDGE_SOUTH_WEST, GTK_ALIGN_START, GTK_ALIGN_END, c, c, "sw-resize"},
+        {GDK_SURFACE_EDGE_SOUTH_EAST, GTK_ALIGN_END, GTK_ALIGN_END, c, c, "se-resize"},
+    };
+    auto* handles = new std::vector<GtkWidget*>();
+    for (const E& e : es) {
+        GtkWidget* h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_halign(h, e.h);
+        gtk_widget_set_valign(h, e.v);
+        gtk_widget_set_size_request(h, e.w, e.hgt);
+        gtk_widget_set_cursor_from_name(h, e.cursor);
+        GtkGesture* g = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), GDK_BUTTON_PRIMARY);
+        g_signal_connect(g, "pressed", G_CALLBACK(edge_pressed), GINT_TO_POINTER((int)e.edge));
+        gtk_widget_add_controller(h, GTK_EVENT_CONTROLLER(g));
+        gtk_overlay_add_overlay(GTK_OVERLAY(ov), h);
+        handles->push_back(h);
+    }
+    g_object_set_data_full(G_OBJECT(win), "icmon-edges", handles, [](gpointer p) { delete (std::vector<GtkWidget*>*)p; });
+    auto update = +[](GObject* o, GParamSpec*, gpointer) {  // no handles while maximized or fullscreen
+        GtkWindow* w = GTK_WINDOW(o);
+        bool show = !gtk_window_is_maximized(w) && !gtk_window_is_fullscreen(w);
+        if (auto* hs = (std::vector<GtkWidget*>*)g_object_get_data(G_OBJECT(w), "icmon-edges"))
+            for (GtkWidget* h : *hs) gtk_widget_set_visible(h, show);
+    };
+    g_signal_connect(win, "notify::maximized", G_CALLBACK(update), nullptr);
+    g_signal_connect(win, "notify::fullscreened", G_CALLBACK(update), nullptr);
+    return ov;
+}
+
+bool is_in_control(GtkWidget* picked, GtkWidget* stop) {
+    for (GtkWidget* w = picked; w && w != stop; w = gtk_widget_get_parent(w))
+        if (GTK_IS_BUTTON(w) || GTK_IS_MENU_BUTTON(w) || GTK_IS_SCALE(w) || GTK_IS_ENTRY(w)) return true;
+    return false;
+}
+
+// Double click on an empty part of the title bar: maximize / restore.
+void titlebar_double_click(GtkGestureClick* g, int n_press, double x, double y, gpointer win) {
+    if (n_press != 2) return;
+    GtkWidget* tb = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+    GtkWidget* picked = gtk_widget_pick(tb, x, y, GTK_PICK_DEFAULT);
+    if (picked && is_in_control(picked, tb)) return;
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);  // the header bar's own handler must not toggle it back
+    GtkWindow* w = GTK_WINDOW(win);
+    if (gtk_window_is_maximized(w)) gtk_window_unmaximize(w);
+    else gtk_window_maximize(w);
+}
+
+}  // namespace
+
 MainWindow::MainWindow(GtkApplication* app) {
+    // Old graphics (e.g. Intel Ironlake: OpenGL 2.1 only) cannot give GTK4 the GL context its default renderer needs
+    // ("Unable to create a GL context"), and resizing or maximizing then crashes. Probe it before the window exists and
+    // use the software (cairo) renderer on such machines. GSK_RENDERER set by the user always wins.
+    if (!g_getenv("GSK_RENDERER")) {
+        GdkDisplay* disp = gdk_display_get_default();
+        GError* gl_err = nullptr;
+        GdkGLContext* gl = disp ? gdk_display_create_gl_context(disp, &gl_err) : nullptr;
+        bool gl_ok = gl && gdk_gl_context_realize(gl, &gl_err);
+        if (gl) g_object_unref(gl);
+        g_clear_error(&gl_err);
+        if (!gl_ok) g_setenv("GSK_RENDERER", "cairo", TRUE);
+    }
     marquee_id_ = g_timeout_add(50, marquee_tick, this);
     GtkCssProvider* css = gtk_css_provider_new();
     gtk_css_provider_load_from_data(css, kCss, -1);
@@ -344,9 +450,16 @@ MainWindow::MainWindow(GtkApplication* app) {
     apply_decoration_layout();  // window buttons where the system setting puts them; follows later changes
     g_signal_connect(gtk_settings_get_default(), "notify::gtk-decoration-layout", G_CALLBACK(decoration_changed), this);
     gtk_window_set_titlebar(GTK_WINDOW(win_), tb);
+    if (needs_own_window_edges()) {
+        GtkGesture* dbl = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(dbl), GDK_BUTTON_PRIMARY);
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(dbl), GTK_PHASE_CAPTURE);
+        g_signal_connect(dbl, "pressed", G_CALLBACK(titlebar_double_click), win_);
+        gtk_widget_add_controller(tb, GTK_EVENT_CONTROLLER(dbl));
+    }
 
     GtkWidget* outer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_window_set_child(GTK_WINDOW(win_), outer);
+    gtk_window_set_child(GTK_WINDOW(win_), needs_own_window_edges() ? with_resize_edges(GTK_WINDOW(win_), outer) : outer);
 
     // --- far left: narrow bar with the tab buttons and Settings (icons only)
     GtkWidget* nav = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -440,6 +553,7 @@ MainWindow::MainWindow(GtkApplication* app) {
     }
 
     side_stack_ = gtk_stack_new();
+    gtk_stack_set_vhomogeneous(GTK_STACK(side_stack_), FALSE);  // the height follows the visible page, not the taller one (the side scrollbar)
     gtk_widget_set_vexpand(side_stack_, TRUE);
     GtkWidget* live_page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(live_page), make_section(_("Controls"), build_controls(), false));
@@ -450,7 +564,16 @@ MainWindow::MainWindow(GtkApplication* app) {
     gtk_box_append(GTK_BOX(arch), make_section(_("Recordings of the day"), playback_.files_widget(), true, playback_.download_button()));
     gtk_stack_add_named(GTK_STACK(side_stack_), arch, "playback");
     gtk_box_append(GTK_BOX(side), side_stack_);
-    gtk_box_append(GTK_BOX(leftcol), side);
+    // The side panel scrolls when the window is lower than its contents (laptop screens): without this its height
+    // sets the minimum height of the whole window, which then can neither be made lower nor maximized.
+    GtkWidget* side_scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(side_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(side_scroll), FALSE);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(side_scroll), 120);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(side_scroll), side);
+    gtk_widget_set_vexpand(side_scroll, TRUE);
+    gtk_widget_set_hexpand(side_scroll, FALSE);
+    gtk_box_append(GTK_BOX(leftcol), side_scroll);
     gtk_box_append(GTK_BOX(outer), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
 
     // --- right: tabs, layout buttons, content, status line
@@ -795,6 +918,16 @@ void MainWindow::select_row_for(const std::string& id) {
         if (store_.cameras[i].id == id) {
             GtkListBoxRow* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(list_), (int)i);
             if (row) gtk_list_box_select_row(GTK_LIST_BOX(list_), row);  // emits row-selected when it changes
+            if (row) {  // many cameras: scroll the list so that the selected row is in view
+                GtkWidget* sw = gtk_widget_get_ancestor(list_, GTK_TYPE_SCROLLED_WINDOW);
+                graphene_rect_t r;
+                if (sw && gtk_widget_compute_bounds(GTK_WIDGET(row), list_, &r)) {
+                    GtkAdjustment* adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));
+                    double top = r.origin.y, bottom = r.origin.y + r.size.height, page = gtk_adjustment_get_page_size(adj);
+                    if (top < gtk_adjustment_get_value(adj)) gtk_adjustment_set_value(adj, top);
+                    else if (bottom > gtk_adjustment_get_value(adj) + page) gtk_adjustment_set_value(adj, bottom - page);
+                }
+            }
             return;
         }
 }
@@ -1095,7 +1228,7 @@ void MainWindow::start_slot(int slot, const CameraConfig& cam) {
     }
     // The stream is the camera's main stream, or its sub stream when the user chose that for several cameras. The key
     // does not depend on the layout otherwise, so a layout change does not reconnect a camera.
-    int stream = (cam.use_sub_in_grid && store_.layout > 1) ? cam.sub_stream : cam.main_stream;
+    int stream = (cam.always_sub || (cam.use_sub_in_grid && store_.layout > 1)) ? cam.sub_stream : cam.main_stream;
     // Display height of the scaled picture, fixed for the life of the stream (the full-resolution frame is kept for
     // "save frame"). 1080 for 1 or 2 cameras; 720 when the 4-camera layout was chosen to keep the load down.
     int height = store_.layout == 4 ? 720 : 1080;

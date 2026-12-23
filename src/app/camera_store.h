@@ -16,6 +16,7 @@ struct CameraConfig {
     int dvrip_port = 34567;  // archive, listing (DVRIP)
     int rtsp_port = 554;     // live view
     int channel = 1, main_stream = 0, sub_stream = 1;  // values put into the RTSP template
+    bool always_sub = false;       // always use the sub stream (lower resolution, much lighter for the processor)
     bool use_sub_in_grid = false;  // use the sub stream when several cameras are shown at once
     bool no_password = false;      // the camera account has an empty password
     std::string rtsp_template;     // see rtsp_url.h

@@ -57,7 +57,7 @@ xm::Json to_json(const CameraConfig& c) {
     o.set("id", c.id).set("name", c.name).set("host", c.host).set("user", c.user);
     o.set("dvrip_port", c.dvrip_port).set("rtsp_port", c.rtsp_port).set("channel", c.channel);
     o.set("main_stream", c.main_stream).set("sub_stream", c.sub_stream);
-    o.set("use_sub_in_grid", c.use_sub_in_grid).set("no_password", c.no_password).set("rtsp_template", c.rtsp_template);
+    o.set("always_sub", c.always_sub).set("use_sub_in_grid", c.use_sub_in_grid).set("no_password", c.no_password).set("rtsp_template", c.rtsp_template);
     o.set("ptz_flip_h", c.ptz_flip_h).set("ptz_flip_v", c.ptz_flip_v).set("slot", c.slot);
     xm::Json pr = xm::Json::array();
     for (int n : c.presets) pr.push(n);
@@ -76,6 +76,7 @@ CameraConfig from_json(const xm::Json& j) {
     c.channel = (int)j["channel"].integer(c.channel);
     c.main_stream = (int)j["main_stream"].integer(c.main_stream);
     c.sub_stream = (int)j["sub_stream"].integer(c.sub_stream);
+    c.always_sub = j["always_sub"].boolean();
     c.use_sub_in_grid = j["use_sub_in_grid"].boolean();
     c.no_password = j["no_password"].boolean();
     c.rtsp_template = j["rtsp_template"].str();

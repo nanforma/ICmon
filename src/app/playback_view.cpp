@@ -20,6 +20,19 @@ PlaybackView::PlaybackView() {
     // --- calendar and the day's files (placed in the side panel by the window)
     calendar_ = gtk_calendar_new();
     g_signal_connect(calendar_, "day-selected", G_CALLBACK(day_selected), this);
+    // The wheel must not change the month by accident. It is taken before the calendar sees it and passed on to the
+    // side panel's scrolling instead, so the panel still scrolls when the pointer is over the calendar.
+    GtkEventController* nowheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+    gtk_event_controller_set_propagation_phase(nowheel, GTK_PHASE_CAPTURE);
+    g_signal_connect(nowheel, "scroll", G_CALLBACK(+[](GtkEventControllerScroll*, double, double dy, gpointer cal) -> gboolean {
+        GtkWidget* sw = gtk_widget_get_ancestor(GTK_WIDGET(cal), GTK_TYPE_SCROLLED_WINDOW);
+        if (sw) {
+            GtkAdjustment* adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));
+            gtk_adjustment_set_value(adj, gtk_adjustment_get_value(adj) + dy * std::pow(gtk_adjustment_get_page_size(adj), 2.0 / 3.0));
+        }
+        return TRUE;
+    }), calendar_);
+    gtk_widget_add_controller(calendar_, nowheel);
     for (const char* sig : {"next-month", "prev-month", "next-year", "prev-year"})
         g_signal_connect(calendar_, sig, G_CALLBACK(month_changed), this);
     files_list_ = gtk_list_box_new();
@@ -34,6 +47,7 @@ PlaybackView::PlaybackView() {
     files_scroll_ = gtk_scrolled_window_new();
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(files_scroll_), files_list_);
     gtk_widget_set_vexpand(files_scroll_, TRUE);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(files_scroll_), 8 * 24);  // never fewer than ~8 rows (the side panel scrolls instead)
     // A table like the camera search: frame, headings, a separator between the columns.
     files_box_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(files_box_, "frame");

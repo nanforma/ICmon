@@ -58,7 +58,7 @@ struct Dlg {
     GtkWidget* win = nullptr;
     GtkWidget *name = nullptr, *host = nullptr, *dvrip_port = nullptr, *user = nullptr, *pass = nullptr;
     GtkWidget *no_pass = nullptr, *keyring = nullptr, *rtsp_port = nullptr, *channel = nullptr, *main_stream = nullptr;
-    GtkWidget *sub_stream = nullptr, *tmpl = nullptr, *sub_grid = nullptr, *ptz_flip = nullptr, *ptz_flip_v = nullptr, *buttons = nullptr;
+    GtkWidget *sub_stream = nullptr, *tmpl = nullptr, *sub_grid = nullptr, *always_sub = nullptr, *ptz_flip = nullptr, *ptz_flip_v = nullptr, *buttons = nullptr;
     GtkWidget *error = nullptr, *del_btn = nullptr;
     GtkWidget *found_list = nullptr, *search_btn = nullptr, *search_status = nullptr;
     std::vector<FoundCamera> found;
@@ -97,6 +97,7 @@ void save_clicked(GtkButton*, gpointer p) {
     c.channel = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->channel));
     c.main_stream = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->main_stream));
     c.sub_stream = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->sub_stream));
+    c.always_sub = gtk_check_button_get_active(GTK_CHECK_BUTTON(d->always_sub));
     c.use_sub_in_grid = gtk_check_button_get_active(GTK_CHECK_BUTTON(d->sub_grid));
     c.no_password = gtk_check_button_get_active(GTK_CHECK_BUTTON(d->no_pass));
     if (d->ptz_flip) c.ptz_flip_h = gtk_switch_get_active(GTK_SWITCH(d->ptz_flip));
@@ -388,6 +389,8 @@ void show_camera_dialog(GtkWindow* parent, const CameraConfig* existing, bool ke
     }
     d->tmpl = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(d->tmpl), c.rtsp_template.c_str());
+    d->always_sub = gtk_check_button_new_with_label(_("Always use the sub stream (lower resolution, lighter for the processor)"));
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(d->always_sub), c.always_sub);
     d->sub_grid = gtk_check_button_new_with_label(_("Use the sub stream when several cameras are shown"));
     gtk_check_button_set_active(GTK_CHECK_BUTTON(d->sub_grid), c.use_sub_in_grid);
     row(g2, 0, _("RTSP port"), d->rtsp_port);
@@ -395,7 +398,8 @@ void show_camera_dialog(GtkWindow* parent, const CameraConfig* existing, bool ke
     row(g2, 2, _("Main stream number"), d->main_stream);
     row(g2, 3, _("Sub stream number"), d->sub_stream);
     row(g2, 4, _("RTSP address"), d->tmpl);
-    gtk_grid_attach(GTK_GRID(g2), d->sub_grid, 0, 5, 2, 1);
+    gtk_grid_attach(GTK_GRID(g2), d->always_sub, 0, 5, 2, 1);
+    gtk_grid_attach(GTK_GRID(g2), d->sub_grid, 0, 6, 2, 1);
     GtkWidget* note = gtk_label_new(
         _("Placeholders: {host} {port} {user} {password} {channel} {stream}. The default address is the form used by the "
           "working mpv script; the stream number is not part of it, so the sub stream option has no effect unless "
@@ -403,7 +407,7 @@ void show_camera_dialog(GtkWindow* parent, const CameraConfig* existing, bool ke
     gtk_label_set_wrap(GTK_LABEL(note), TRUE);
     gtk_label_set_xalign(GTK_LABEL(note), 0);
     gtk_widget_add_css_class(note, "dim-label");
-    gtk_grid_attach(GTK_GRID(g2), note, 0, 6, 2, 1);
+    gtk_grid_attach(GTK_GRID(g2), note, 0, 7, 2, 1);
     GtkWidget* extra = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_margin_top(extra, 14);
     gtk_widget_set_margin_bottom(extra, 14);

@@ -440,7 +440,7 @@ static void test_camera_store() {
     d.cameras.push_back(sample_cam());
     icmon::CameraConfig b = sample_cam();
     b.id = icmon::new_camera_id(); b.name = "yard \xD0\xB4\xD0\xB2\xD1\x96\xD1\x80"; b.host = "cam2.lan"; b.dvrip_port = 34568;
-    b.use_sub_in_grid = true; b.no_password = true; b.rtsp_template = "rtsp://{host}:{port}/ch{channel}/{stream}";
+    b.always_sub = true; b.use_sub_in_grid = true; b.no_password = true; b.rtsp_template = "rtsp://{host}:{port}/ch{channel}/{stream}";
     b.presets = {1, 3, 7};
     d.cameras.push_back(b);
     d.layout = 4; d.selected_id = b.id; d.media_dir = "/tmp/media \xD1\x84";
@@ -464,7 +464,7 @@ static void test_camera_store() {
     }
     const icmon::CameraConfig& g = back.data.cameras[1];
     CHECK(g.id == b.id && g.name == b.name && g.host == "cam2.lan" && g.dvrip_port == 34568 && g.rtsp_port == 554);
-    CHECK(g.use_sub_in_grid && g.no_password && g.rtsp_template == b.rtsp_template && g.sub_stream == 1);
+    CHECK(g.always_sub && g.use_sub_in_grid && g.no_password && g.rtsp_template == b.rtsp_template && g.sub_stream == 1);
     CHECK((g.presets == std::vector<int>{1, 3, 7}) && back.data.cameras[0].presets.empty());
 
     {   // a bad entry and a duplicate id are skipped with a note; the valid one survives; layout 3 falls back to 1
